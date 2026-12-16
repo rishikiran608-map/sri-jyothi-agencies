@@ -9,6 +9,8 @@ scratch/
 
 # Design and implementation notes (not needed on live site)
 *.md
+!README.md
 *.json
 !vercel.json
 *.pdf
+*.code-workspace

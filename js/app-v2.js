@@ -9,6 +9,15 @@ let favorites = JSON.parse(localStorage.getItem('sja_favorites') || '[]');
 let bulkOrderMode = false;
 let currentLang = 'en';
 
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 // --- Telugu / English Translations ---
 const TRANSLATIONS = {
   en: {
@@ -105,7 +114,7 @@ function initCategories() {
   if (desktopList) {
     desktopList.innerHTML = `
       <li><button class="category-btn active" data-category="All">All Categories</button></li>
-      <li><button class="category-btn fav-category-btn" data-category="Saved">❤️ Saved</button></li>
+      <li><button class="category-btn fav-category-btn" data-category="Saved" data-i18n="saved">❤️ Saved</button></li>
     ` + CATEGORIES.map((cat, idx) => `
       <li><button class="category-btn" data-category="${idx}">${cat}</button></li>
     `).join('');
@@ -116,7 +125,7 @@ function initCategories() {
   if (mobileWrapper) {
     mobileWrapper.innerHTML = `
       <button class="mobile-category-pill active" data-category="All">All</button>
-      <button class="mobile-category-pill fav-category-btn" data-category="Saved">❤️ Saved</button>
+      <button class="mobile-category-pill fav-category-btn" data-category="Saved" data-i18n="saved">❤️ Saved</button>
     ` + CATEGORIES.map((cat, idx) => `
       <button class="mobile-category-pill" data-category="${idx}">${cat}</button>
     `).join('');
@@ -185,7 +194,7 @@ function applyBulkToCart() {
   let added = 0;
   inputs.forEach(input => {
     const pid = input.dataset.id;
-    const qty = parseInt(input.value) || 0;
+    const qty = parseInt(input.value, 10) || 0;
     if (qty > 0) {
       const existing = cart.find(item => item.id === pid);
       if (existing) {
@@ -193,7 +202,16 @@ function applyBulkToCart() {
       } else {
         const product = findProductById(pid);
         if (product) {
-          cart.push({ id: pid, qty, unit: selectedUnits[pid] || 'case', name: product.name, brand: product.brand });
+          cart.push({
+            id: pid,
+            qty,
+            unit: selectedUnits[pid] || 'case',
+            name: product.name,
+            brand: product.brand,
+            wholesalePrice: product.wholesalePrice,
+            packSize: product.packSize,
+            fallbackColor: product.fallbackColor
+          });
         }
       }
       added++;
@@ -216,6 +234,7 @@ function applyBulkToCart() {
 // --- 🌐 Telugu Language Toggle ---
 function toggleLanguage() {
   currentLang = currentLang === 'en' ? 'te' : 'en';
+  document.documentElement.lang = currentLang;
   const btn = document.getElementById('lang-toggle');
   if (btn) btn.textContent = currentLang === 'te' ? 'EN' : 'తె / EN';
   applyTranslations();
@@ -364,7 +383,8 @@ function renderProducts() {
 
     // Image with double fallback
     const imagePath = (activeVariant.image || `images/products/${activeVariant.id}.jpg`) + '?v=2';
-    const imageHTML = `<img src="${imagePath}" alt="${group.baseName}" class="product-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">`;
+    const safeBaseName = escapeHtml(group.baseName);
+    const imageHTML = `<img src="${imagePath}" alt="${safeBaseName}" loading="lazy" class="product-img" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">`;
     const fallbackHTML = `
       <div class="product-image-fallback" style="background: ${group.fallbackColor || 'linear-gradient(135deg, #2a5298, #1e3c72)'}; display: none;">
         <span class="fallback-brand-icon">${group.brand.charAt(0)}</span>
@@ -379,9 +399,9 @@ function renderProducts() {
     // Variant size buttons (only shown when 2+ variants exist)
     const variantButtons = group.variants.length > 1
       ? `<div class="variant-selector">${group.variants.map(v =>
-          `<button class="variant-btn${v.id === activeVariant.id ? ' active' : ''}" onclick="event.stopPropagation(); selectVariant('${group.groupKey}', '${v.id}')">${v.packSize}</button>`
+          `<button class="variant-btn${v.id === activeVariant.id ? ' active' : ''}" data-group-key="${escapeHtml(group.groupKey)}" data-variant-id="${escapeHtml(v.id)}">${escapeHtml(v.packSize)}</button>`
         ).join('')}</div>`
-      : `<div class="single-variant-tag">${activeVariant.packSize}</div>`;
+      : `<div class="single-variant-tag">${escapeHtml(activeVariant.packSize)}</div>`;
 
     // Cart action — bulk mode shows number input, normal mode shows button/stepper
     const cartAction = bulkOrderMode
@@ -411,7 +431,7 @@ function renderProducts() {
           <div class="product-brand-row">
             <span class="product-brand-text">${group.brand}</span>
           </div>
-          <h3 class="product-title" title="${group.baseName}">${group.baseName}</h3>
+          <h3 class="product-title" title="${safeBaseName}">${safeBaseName}</h3>
           ${variantButtons}
           <div class="product-pricing">
             <span class="wholesale-price" style="font-size:0.8rem;font-weight:600;color:var(--text-light);background-color:var(--bg-surface);padding:0.25rem 0.55rem;border-radius:var(--radius-sm);border:1px solid var(--border-color);display:inline-flex;align-items:center;gap:0.2rem;">
@@ -609,7 +629,7 @@ function sendOrderOnWhatsApp() {
   const whatsappUrl = `https://wa.me/${WHATSAPP_RECIPIENT}?text=${encodedText}`;
 
   // Redirect client to WhatsApp
-  window.open(whatsappUrl, "_blank");
+  window.open(whatsappUrl, "_blank", "noopener,noreferrer");
 
   // Optional: clear cart since the order inquiry has been initiated
   cart = [];
@@ -649,6 +669,8 @@ function setupEventListeners() {
 
   const handleSearchInput = (e) => {
     searchQuery = e.target.value;
+    if (headerSearch && e.target !== headerSearch) headerSearch.value = searchQuery;
+    if (mobileSearch && e.target !== mobileSearch) mobileSearch.value = searchQuery;
     renderProducts();
   };
 
@@ -669,10 +691,10 @@ function setupEventListeners() {
 
         const categoryVal = btn.getAttribute("data-category");
         if (categoryVal) {
-          if (categoryVal === "All") {
-            activeCategory = "All";
+          if (categoryVal === "All" || categoryVal === "Saved") {
+            activeCategory = categoryVal;
           } else {
-            const idx = parseInt(categoryVal);
+            const idx = parseInt(categoryVal, 10);
             activeCategory = CATEGORIES[idx];
           }
           
@@ -745,6 +767,22 @@ function setupEventListeners() {
     form.addEventListener("submit", (e) => {
       e.preventDefault();
       sendOrderOnWhatsApp();
+    });
+  }
+
+  // Variant Size Button Delegation (avoids inline quote-escaping issues)
+  const productsGrid = document.getElementById("products-grid");
+  if (productsGrid) {
+    productsGrid.addEventListener("click", (e) => {
+      const variantBtn = e.target.closest(".variant-btn");
+      if (variantBtn) {
+        e.stopPropagation();
+        const groupKey = variantBtn.getAttribute("data-group-key");
+        const variantId = variantBtn.getAttribute("data-variant-id");
+        if (groupKey && variantId) {
+          selectVariant(groupKey, variantId);
+        }
+      }
     });
   }
 
@@ -889,24 +927,24 @@ function openQuickView(productId) {
 
   modalContent.innerHTML = `
     <div class="qv-image-section">
-      <img src="${imagePath}" alt="${product.name}" class="qv-product-img"
+      <img src="${imagePath}" alt="${escapeHtml(product.name)}" class="qv-product-img"
            onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
       <div class="qv-image-fallback" style="background: ${fallbackBg}; display: none;">
-        <span class="fallback-brand-icon">${product.brand.charAt(0)}</span>
-        <span class="fallback-category-name">${product.category}</span>
+        <span class="fallback-brand-icon">${escapeHtml(product.brand.charAt(0))}</span>
+        <span class="fallback-category-name">${escapeHtml(product.category)}</span>
       </div>
     </div>
     <div class="qv-details-section">
-      <span class="qv-brand">${product.brand}</span>
-      <h2 class="qv-product-name">${product.name}</h2>
-      <span class="qv-category">${product.category}</span>
-      <span class="qv-pack-size">Pack Size: ${product.packSize}</span>
-      <p class="qv-description">${product.description || 'No description available.'}</p>
+      <span class="qv-brand">${escapeHtml(product.brand)}</span>
+      <h2 class="qv-product-name">${escapeHtml(product.name)}</h2>
+      <span class="qv-category">${escapeHtml(product.category)}</span>
+      <span class="qv-pack-size">Pack Size: ${escapeHtml(product.packSize)}</span>
+      <p class="qv-description">${escapeHtml(product.description || 'No description available.')}</p>
       <button class="add-to-cart-btn qv-add-btn" onclick="addToCart('${product.id}'); closeQuickView();">
         <svg style="width: 16px; height: 16px; fill: currentColor;" viewBox="0 0 24 24">
           <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
         </svg>
-        Add to Enquiry
+        ${TRANSLATIONS[currentLang].addToEnquiry}
       </button>
     </div>
   `;
